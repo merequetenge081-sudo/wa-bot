@@ -37,6 +37,29 @@ app.post('/send', async (req, res) => {
 
 client.initialize();
 
-// 🚀 Servidor API para recibir peticiones desde tu web
-const PORT = 4000;
-app.listen(PORT, () => console.log(`API WhatsApp escuchando en http://localhost:${PORT}`));
+// � Añadimos un endpoint adicional compatible con el snippet solicitado
+// Mantener express.json() es suficiente, pero también aceptamos body-parser si alguien lo usa.
+const bodyParser = require('body-parser');
+app.use(bodyParser.json());
+
+// Alias con el nombre solicitado '/send-message'
+app.post('/send-message', async (req, res) => {
+  const { phone, message } = req.body;
+
+  if (!phone || !message) {
+    return res.status(400).json({ error: 'Faltan parámetros' });
+  }
+
+  try {
+    const chatId = phone.includes('@c.us') ? phone : `${phone}@c.us`;
+    await client.sendMessage(chatId, message);
+    res.json({ success: true, message: 'Mensaje enviado correctamente ✅' });
+  } catch (error) {
+    console.error('❌ Error enviando mensaje:', error);
+    res.status(500).json({ error: 'Error al enviar mensaje' });
+  }
+});
+
+// �🚀 Servidor API para recibir peticiones desde tu web (escuchar en 3001 como pediste)
+const PORT = 3001;
+app.listen(PORT, () => console.log(`📡 Bot escuchando en http://localhost:${PORT}`));
