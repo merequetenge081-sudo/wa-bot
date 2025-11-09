@@ -1,65 +1,113 @@
-const { Client } = require('whatsapp-web.js');
-const qrcode = require('qrcode-terminal');
-const express = require('express');
-const cors = require('cors');
+import pkg from 'whatsapp-web.js';
+const { Client, LocalAuth } = pkg;
+import qrcode from 'qrcode-terminal';
+import express from 'express';
+import cors from 'cors';
+import bodyParser from 'body-parser';
 
-const app = express();
-app.use(cors());
-app.use(express.json());
+// Configura el cliente con autenticación local para no escanear QR cada vez
+const client = new Client({
+  authStrategy: new LocalAuth(),
+  puppeteer: {
+    headless: true,
+    args: ['--no-sandbox', '--disable-setuid-sandbox']
+  }
+});
 
-const client = new Client();
-
-client.on('qr', qr => {
-  console.log('Escanea este QR con tu WhatsApp 📱');
-  qrcode.generate(qr, { small: true });
+client.on('qr', (qr) => {
+    console.log('📱 Escanea este código QR con tu WhatsApp:');
+    qrcode.generate(qr, { small: true });
 });
 
 client.on('ready', () => {
-  console.log('✅ Cliente de WhatsApp conectado');
+    console.log('✅ Cliente conectado y listo');
+    
+    // Opcional: Enviar mensaje de confirmación cuando esté listo
+    // const numero = '573203725182@c.us'; // Reemplaza con tu número
+    // client.sendMessage(numero, 'Hola 👋 ¡Tu bot de WhatsApp está conectado correctamente!');
 });
 
-// 👉 Ruta para enviar mensajes desde la web
-app.post('/send', async (req, res) => {
-  const { number, message } = req.body;
-  if (!number || !message) {
-    return res.status(400).json({ error: 'Faltan datos: number o message' });
-  }
+client.on('authenticated', () => {
+    console.log('🔑 Autenticación exitosa');
+});
 
-  const formattedNumber = number.includes('@c.us') ? number : `${number}@c.us`;
-  try {
-    await client.sendMessage(formattedNumber, message);
-    res.json({ success: true, message: 'Mensaje enviado correctamente ✅' });
-  } catch (err) {
-    console.error('❌ Error enviando mensaje:', err);
-    res.status(500).json({ success: false, error: err.message });
-  }
+client.on('auth_failure', () => {
+    console.log('❌ Error de autenticación');
+});
+
+client.on('disconnected', (reason) => {
+    console.log('🔌 Cliente desconectado:', reason);
 });
 
 client.initialize();
 
-// � Añadimos un endpoint adicional compatible con el snippet solicitado
-// Mantener express.json() es suficiente, pero también aceptamos body-parser si alguien lo usa.
-const bodyParser = require('body-parser');
+// --- Express API para recibir peticiones de envío desde el servidor principal
+const app = express();
+app.use(cors());
 app.use(bodyParser.json());
 
-// Alias con el nombre solicitado '/send-message'
-app.post('/send-message', async (req, res) => {
-  const { phone, message } = req.body;
-
-  if (!phone || !message) {
-    return res.status(400).json({ error: 'Faltan parámetros' });
-  }
-
-  try {
-    const chatId = phone.includes('@c.us') ? phone : `${phone}@c.us`;
-    await client.sendMessage(chatId, message);
-    res.json({ success: true, message: 'Mensaje enviado correctamente ✅' });
-  } catch (error) {
-    console.error('❌ Error enviando mensaje:', error);
-    res.status(500).json({ error: 'Error al enviar mensaje' });
-  }
+// Endpoint de salud
+app.get('/', (req, res) => {
+    res.json({ 
+        status: 'Bot funcionando', 
+        message: 'WhatsApp Bot API está activa',
+        endpoints: {
+            send: 'POST /send',
+            health: 'GET /'
+        }
+    });
 });
 
-// �🚀 Servidor API para recibir peticiones desde tu web (escuchar en 3001 como pediste)
-const PORT = 3001;
-app.listen(PORT, () => console.log(`📡 Bot escuchando en http://localhost:${PORT}`));
+// Endpoint para verificar estado del bot
+app.get('/status', (req, res) => {
+    const isReady = client.info ? true : false;
+    res.json({ 
+        ready: isReady,
+        status: isReady ? 'Conectado' : 'Desconectado'
+    });
+});
+
+// Acepta tanto { numero, mensaje } como { numero, mensaje }
+app.post('/send', async (req, res) => {
+    const { numero, mensaje, number, message } = req.body;
+    const toNumber = numero || number;
+    const text = mensaje || message;
+
+    if (!toNumber || !text) {
+        return res.status(400).json({ 
+            success: false,
+            error: 'Faltan parámetros: se requiere numero/number y mensaje/message' 
+        });
+    }
+
+    // Verificar si el cliente está listo
+    if (!client.info) {
+        return res.status(503).json({ 
+            success: false, 
+            error: 'Bot no está conectado a WhatsApp. Escanea el QR primero.' 
+        });
+    }
+
+    try {
+        const chatId = toNumber.includes('@c.us') ? toNumber : `${toNumber}@c.us`;
+        await client.sendMessage(chatId, text);
+        return res.json({ 
+            success: true, 
+            message: 'Mensaje enviado correctamente',
+            to: chatId
+        });
+    } catch (err) {
+        console.error('❌ Error enviando mensaje desde /send:', err);
+        return res.status(500).json({ 
+            success: false, 
+            error: err.message 
+        });
+    }
+});
+
+const BOT_PORT = process.env.BOT_PORT || 3001; // Cambiado de 3000 a 3001
+app.listen(BOT_PORT, () => {
+    console.log(`📡 Bot escuchando en puerto ${BOT_PORT}`);
+    console.log(`🌐 Health check: http://localhost:${BOT_PORT}/`);
+    console.log(`📊 Status: http://localhost:${BOT_PORT}/status`);
+});
